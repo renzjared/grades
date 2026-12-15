@@ -10,6 +10,7 @@ window.GradeCalculatorModules = {
     cs138(state, insights) {
         if (state.modules?.courseCalculator !== 'cs138') return null;
         const get = id => this.componentById(state, id);
+        const extra = id => {const comp=get(id);let value=Number(comp?.extraPoints)||0;if(comp?.extraMin!==undefined)value=Math.max(Number(comp.extraMin),value);if(comp?.extraMax!==undefined)value=Math.min(Number(comp.extraMax),value);return value;};
         const fraction = id => { const c = get(id); return c && c.score !== null && c.score !== '' ? Number(c.score) / (Number(c.max) || 1) : 0; };
         const examRows = ['le1','le2','le3'].map((id, order) => ({ id, order, pct: fraction(id), comp: get(id) }));
         const medicalMiss = examRows.find(row=>row.comp?.attendanceStatus==='absent-medical');
@@ -21,16 +22,18 @@ window.GradeCalculatorModules = {
         const lePoints = ranked.reduce((sum, row, index) => sum + row.pct * 100 * leWeights[index], 0);
         const casePoints = fraction('case_study') * 18;
         const notesPoints = fraction('class_notes') * 9;
-        const potwRows = Array.from({length:10},(_,i)=>fraction(`potw${String(i+1).padStart(2,'0')}`));
+        const potwRows = Array.from({length:12},(_,i)=>fraction(`potw${String(i+1).padStart(2,'0')}`));
         const potwPoints = potwRows.reduce((sum,pct)=>sum+pct*0.5,0);
         const potwAverage = potwRows.reduce((sum,pct)=>sum+pct,0) / potwRows.length * 100;
+        const potwArcAverages = [0,1,2].map(arc => potwRows.slice(arc*4,arc*4+4).reduce((sum,pct)=>sum+pct,0)/4*100);
         const attendance = this.attendanceScore(state.modules.attendance || {});
         if (state.modules.attendance?.enabled === false) attendance.score = Number(get('attendance_score')?.score || 0);
         const pfg = lePoints + casePoints + notesPoints + potwPoints + attendance.score;
-        const examL = ['le1_l','le2_l','le3_l'].map(id => Number(get(id)?.extraPoints || 0));
-        const potwL = fraction('potw0') * 2 + fraction('potw11_12') * 2;
-        const eligibleForExamL = potwAverage >= Number(state.modules.potwPassingAverage ?? 60);
-        const countedExamL = eligibleForExamL ? examL : [0,0,0];
+        const examL = ['le1','le2','le3'].map(extra);
+        const potwL = extra('potw0');
+        const minimumPotwAverage = Number(state.modules.potwPassingAverage ?? 60);
+        const qualifyingExamL = potwArcAverages.map(average => average >= minimumPotwAverage);
+        const countedExamL = examL.map((value,index) => qualifyingExamL[index] ? value : 0);
         const lifeline = countedExamL.reduce((sum,v)=>sum+v*20,0) + potwL;
         const exemptionLe = ranked.reduce((sum,row,index) => {
             const cappedL = row.substituted ? 0 : Math.max(0, Math.min(countedExamL[row.order], 0.75-row.pct));
@@ -40,7 +43,7 @@ window.GradeCalculatorModules = {
         const exemptionQualified = allLongExamsTaken && attendance.score >= 3 && exemptionLe >= 36;
         const route = state.routes?.find(item => item.id === state.activeRouteId);
         const tookFinal = !!route?.activeCategories?.includes('cs138_fe');
-        const examX = tookFinal ? 0.75 * pfg + 0.25 * fraction('final_exam') * 100 : pfg;
+        const examX = tookFinal ? 0.75 * pfg + 0.25 * fraction('final_exam') * 100 : exemptionQualified ? pfg : 0.75 * pfg;
         const hasFinalExamScore = get('final_exam')?.score !== null && get('final_exam')?.score !== '';
         const finalExamExcused = get('final_exam')?.attendanceStatus === 'absent-medical' || get('final_exam')?.attendanceStatus === 'absent-excused';
         const solveFinal = (x, l) => {
@@ -57,7 +60,7 @@ window.GradeCalculatorModules = {
         const final = solveFinal(examX, lifeline);
         return { pfg, lePoints, casePoints, notesPoints, potwPoints, potwAverage, attendance, exemptionLe, exemptionQualified,
             lifeline, scale: final.scale, finalGrade: final.grade, preFinal: !tookFinal, tookFinal, hasFinalExamScore, finalExamExcused,
-            rankNames: ranked.map(row=>row.id), qualifyingExamLifeline: eligibleForExamL };
+            rankNames: ranked.map(row=>row.id), potwArcAverages, qualifyingExamLifeline: qualifyingExamL };
     },
     attendanceScore(module = {}) {
         if (module.enabled === false) return { absences: 0, excused: 0, score: Number(module.startingScore ?? 7) };
@@ -75,9 +78,9 @@ window.GradeCalculatorModules = {
         if (field.module === 'cs138') {
             const result = this.cs138(state, insights);
             if (!result) return '—';
-            const values = { pfg: result.pfg, exemption: `${result.exemptionLe.toFixed(4)} ${result.exemptionQualified ? '— eligible' : '— not eligible'}`, lifeline: result.lifeline,
-                factor: result.scale, finalGrade: result.preFinal && !result.exemptionQualified ? 'Exemption conditions not met' : result.preFinal ? result.finalGrade : result.finalExamExcused ? 'INC' : result.hasFinalExamScore ? result.finalGrade : 'Enter FE score',
-                upGrade: result.finalExamExcused ? 'INC' : result.preFinal && !result.exemptionQualified ? '—' : result.preFinal ? this.gradeFor(result.finalGrade,state.gradeScale) : result.hasFinalExamScore ? this.gradeFor(result.finalGrade,state.gradeScale) : '—' };
+            const values = { pfg: result.pfg, potwArcAverages:result.potwArcAverages.map(value=>`${value.toFixed(2)}%`).join(' / '), exemption: `${result.exemptionLe.toFixed(4)} ${result.exemptionQualified ? '— eligible' : '— not eligible'}`, lifeline: result.lifeline,
+                factor: result.scale, finalGrade: result.preFinal ? result.finalGrade : result.finalExamExcused ? 'INC' : result.hasFinalExamScore ? result.finalGrade : 'Enter FE score',
+                upGrade: result.finalExamExcused ? 'INC' : result.preFinal ? this.gradeFor(result.finalGrade,state.gradeScale) : result.hasFinalExamScore ? this.gradeFor(result.finalGrade,state.gradeScale) : '—' };
             return values[field.metric] ?? '—';
         }
         if (field.categoryId) {
@@ -88,6 +91,7 @@ window.GradeCalculatorModules = {
             for (const cat of (state.categories || [])) {
                 const comp = cat.components.find(item => item.id === field.componentId);
                 if (comp) {
+                    if (field.componentId === 'potw0' && field.metric === 'lifelinePercent') return Number(comp.extraPoints || 0) / (Number(comp.max) || 2) * 100;
                     if (['le1','le2','le3','final_exam'].includes(field.componentId) && comp.attendanceStatus?.startsWith('absent')) {
                         if (field.componentId !== 'final_exam' && comp.attendanceStatus === 'absent-medical') return 'ABSENT/EXCUSED (Medical)';
                         if (field.componentId !== 'final_exam' && comp.attendanceStatus === 'absent-excused') return 'ABSENT/EXCUSED';
@@ -140,7 +144,7 @@ window.GradeCalculatorModules = {
     },
     renderAttendance(state, editable) {
         const module = state.modules?.attendance;
-        if (!module?.enabled) return '';
+        if (!module) return '';
         const rows = (module.records || []).map((row, index) => `
             <tr><td><input type="date" value="${this.escape(row.date || '')}" ${editable ? '' : 'disabled'} onchange="updateAttendance(${index}, 'date', this.value)"></td>
             <td><label><input type="checkbox" ${row.absent ? 'checked' : ''} ${editable ? '' : 'disabled'} onchange="updateAttendance(${index}, 'absent', this.checked)"> Absent</label></td>
@@ -148,6 +152,7 @@ window.GradeCalculatorModules = {
             <td><input type="number" min="1" value="${Number(row.count || 1)}" ${editable ? '' : 'disabled'} onchange="updateAttendance(${index}, 'count', Number(this.value))" style="width:55px"></td>
             <td>${editable ? `<button class="btn danger" onclick="removeAttendance(${index})" aria-label="Remove attendance entry">×</button>` : ''}</td></tr>`).join('');
         const result = this.attendanceScore(module);
-        return `<section class="card attendance-module"><div class="card-header"><h3>${this.escape(module.title || 'Attendance Log')}</h3>${editable ? '<button class="btn text-btn" onclick="addAttendance()">+ Log class</button>' : ''}</div>${editable ? `<div class="attendance-settings"><label><input type="checkbox" ${module.enabled===false?'':'checked'} onchange="updateAttendanceSetting('enabled',this.checked)"> Use attendance log</label><label>Starting points <input type="number" step="0.1" value="${Number(module.startingScore ?? 7)}" onchange="updateAttendanceSetting('startingScore',Number(this.value))"></label><label>Free absences <input type="number" min="0" value="${Number(module.freeAbsences ?? 1)}" onchange="updateAttendanceSetting('freeAbsences',Number(this.value))"></label><label>Approved excuses <input type="number" min="0" value="${Number(module.maxExcuses ?? 2)}" onchange="updateAttendanceSetting('maxExcuses',Number(this.value))"></label><label>Points lost per chargeable absence <input type="number" step="0.1" value="${Number(module.lossPerAbsence ?? 1)}" onchange="updateAttendanceSetting('lossPerAbsence',Number(this.value))"></label></div>` : ''}<p class="text-muted">${module.enabled===false?'Log disabled; enter attendance score in the grade item.':`${result.absences} absences · ${result.excused} excused · Attendance score ${result.score.toFixed(2)} / ${Number(module.startingScore ?? 7).toFixed(2)}`}</p>${module.enabled===false?'':`<div style="overflow-x:auto"><table class="components-table"><thead><tr><th>Date</th><th>Status</th><th>Excuse approved</th><th>Count</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="text-muted">No attendance entries yet.</td></tr>'}</tbody></table></div>`}</section>`;
+        const manualScore=this.componentById(state,'attendance_score')?.score ?? '';
+        return `<section class="card attendance-module"><div class="card-header"><h3>${this.escape(module.title || 'Attendance Log')}</h3>${editable && module.enabled!==false ? '<button class="btn text-btn" onclick="addAttendance()">+ Log class</button>' : ''}</div>${editable ? `<div class="attendance-settings"><label><input type="checkbox" ${module.enabled===false?'':'checked'} onchange="updateAttendanceSetting('enabled',this.checked)"> Use attendance log</label><label>Starting points <input type="number" step="0.1" value="${Number(module.startingScore ?? 7)}" onchange="updateAttendanceSetting('startingScore',Number(this.value))"></label><label>Free absences <input type="number" min="0" value="${Number(module.freeAbsences ?? 1)}" onchange="updateAttendanceSetting('freeAbsences',Number(this.value))"></label><label>Approved excuses <input type="number" min="0" value="${Number(module.maxExcuses ?? 2)}" onchange="updateAttendanceSetting('maxExcuses',Number(this.value))"></label><label>Points lost per chargeable absence <input type="number" step="0.1" value="${Number(module.lossPerAbsence ?? 1)}" onchange="updateAttendanceSetting('lossPerAbsence',Number(this.value))"></label></div>` : ''}<p class="text-muted">${module.enabled===false?`Manual attendance score: ${manualScore===''?'—':this.escape(manualScore)} / ${Number(module.startingScore ?? 7).toFixed(2)}`:`${result.absences} absences · ${result.excused} excused · Attendance score ${result.score.toFixed(2)} / ${Number(module.startingScore ?? 7).toFixed(2)}`}</p>${module.enabled===false?`${editable?`<label>Attendance score / ${Number(module.startingScore ?? 7)} <input type="number" step="0.01" value="${this.escape(manualScore)}" onchange="updateAttendanceManualScore(this.value)"></label>`:''}`:`<div style="overflow-x:auto"><table class="components-table"><thead><tr><th>Date</th><th>Status</th><th>Excuse approved</th><th>Count</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="text-muted">No attendance entries yet.</td></tr>'}</tbody></table></div>`}</section>`;
     }
 };

@@ -218,8 +218,8 @@ function calculateGrades() {
             validComps.sort((a, b) => {
                 let aBlank = (a.score == null || a.score === "");
                 let bBlank = (b.score == null || b.score === "");
-                let aPct = aBlank ? 0 : (Number(a.score) + (a.extraPoints||0)) / (a.max||1);
-                let bPct = bBlank ? 0 : (Number(b.score) + (b.extraPoints||0)) / (b.max||1);
+                let aPct = aBlank ? 0 : (Number(a.score) + (cat.rankByRegularOnly ? 0 : (a.extraPoints||0))) / (a.max||1);
+                let bPct = bBlank ? 0 : (Number(b.score) + (cat.rankByRegularOnly ? 0 : (b.extraPoints||0))) / (b.max||1);
                 return bPct - aPct; 
             });
 
@@ -507,8 +507,7 @@ function calculateGrades() {
         calcInsights.courseMetrics = cs138Result;
         calcInsights.totalRaw = cs138Result.preFinal ? cs138Result.pfg : cs138Result.hasFinalExamScore ? 0.75 * cs138Result.pfg + 0.25 * (Number(window.GradeCalculatorModules.componentById(appState, 'final_exam')?.score || 0) / 100) * 100 : cs138Result.pfg;
         calcInsights.totalExtra = cs138Result.lifeline;
-        if (cs138Result.preFinal && !cs138Result.exemptionQualified) finalGradeString = 'NOT EXEMPT';
-        else if (!cs138Result.preFinal && cs138Result.finalExamExcused) finalGradeString = 'INC';
+        if (cs138Result.finalExamExcused) finalGradeString = 'INC';
         else if (!cs138Result.preFinal && !cs138Result.hasFinalExamScore) finalGradeString = 'ENTER FE';
         else {
             finalPercentage = cs138Result.finalGrade;
@@ -543,7 +542,7 @@ function calculateGrades() {
         if (appState.advancedOutputs?.length && window.GradeCalculatorModules) {
             const formulaFields=(appState.formulas||[]).map(item=>({label:item.name,formula:item.expression}));
             const fields=[...appState.advancedOutputs,...formulaFields];
-            advContainer.innerHTML = `<div class="advanced-output-table-wrap"><table class="components-table advanced-output-table"><thead><tr>${fields.map(field => `<th>${GradeCalculatorModules.escape(field.label)}</th>`).join('')}</tr></thead><tbody><tr>${fields.map(field => { let val; if(field.formula){try{val=GradeCalculatorModules.evaluateFormula(field.formula,GradeCalculatorModules.formulaVariables(appState,calcInsights.courseMetrics));}catch(e){val='Formula error';}} else val=GradeCalculatorModules.outputValue(field, appState, calcInsights); const precision=field.module==='cs138'&&field.metric==='finalGrade'?2:4; return `<td>${typeof val === 'number' ? val.toFixed(precision) : GradeCalculatorModules.escape(val)}</td>`; }).join('')}</tr></tbody></table></div>`;
+            advContainer.innerHTML = `<table class="components-table advanced-output-table"><tbody>${fields.map(field => { let val; if(field.formula){try{val=GradeCalculatorModules.evaluateFormula(field.formula,GradeCalculatorModules.formulaVariables(appState,calcInsights.courseMetrics));}catch(e){val='Formula error';}} else val=GradeCalculatorModules.outputValue(field, appState, calcInsights); const precision=field.module==='cs138'&&field.metric==='finalGrade'?2:4; return `<tr><th scope="row">${GradeCalculatorModules.escape(field.label)}</th><td>${typeof val === 'number' ? val.toFixed(precision) : GradeCalculatorModules.escape(val)}</td></tr>`; }).join('')}</tbody></table>`;
         } else if (calcInsights.advancedExtras && calcInsights.advancedExtras.length > 0) {
             advContainer.innerHTML = calcInsights.advancedExtras.map(e => `
                 <div style="display:flex; justify-content:space-between; margin-bottom: 0.5rem; font-size: 0.85rem;">
@@ -650,8 +649,10 @@ function render() {
     }
 
     const heartToggle = document.getElementById('enable-heart-points');
+    if (appState.modules?.courseCalculator === 'cs138') appState.enableHeartPoints = true;
     heartToggle.checked = appState.enableHeartPoints;
-    heartToggle.disabled = !appState.isEditMode;
+    heartToggle.disabled = !appState.isEditMode || appState.modules?.courseCalculator === 'cs138';
+    if (appState.modules?.courseCalculator === 'cs138') heartToggle.parentElement.classList.add('hidden');
     
     const heartCard = document.querySelector('.heart-scale-card');
     if (!appState.enableHeartPoints || !appState.heartScale || appState.heartScale.length === 0) {
@@ -681,6 +682,7 @@ function render() {
         : appState.categories.map(c => c.id);
 
     appState.categories.forEach((cat, cIndex) => {
+        if (appState.modules?.courseCalculator === 'cs138' && cat.id === 'cs138_attendance') return;
         if (!isEdit && !activeCatIds.includes(cat.id)) return;
 
         let isRouteInactive = isEdit && !activeCatIds.includes(cat.id);
@@ -745,7 +747,7 @@ function render() {
                         <th class="col-item">Item Name</th>
                         <th class="col-num">Score</th>
                         <th class="col-num">Max</th>
-                        ${appState.enableHeartPoints ? `<th class="col-num"><span class="heart-text">Extra</span></th>` : ''}
+                        ${appState.enableHeartPoints || appState.modules?.courseCalculator === 'cs138' ? `<th class="col-num"><span class="heart-text">Extra</span></th>` : ''}
                         ${cat.calcMode === 'weighted' ? `<th class="col-num">Weight</th>` : ''}
                         ${showBreakdown ? `<th class="col-num">Eff. %</th><th class="col-num">Score %</th><th class="col-num">Contrib.</th>` : ''}
                         <th class="edit-only ${isEdit ? '' : 'hidden'}" style="width: 30px;"></th>
@@ -802,11 +804,13 @@ function render() {
                         ` : comp.max}
                     </td>
                     
-                    ${appState.enableHeartPoints ? `
+                    ${appState.enableHeartPoints || appState.modules?.courseCalculator === 'cs138' ? `
                         <td class="col-num">
                             <input type="number" value="${comp.extraPoints == null || comp.extraPoints === '' ? '' : comp.extraPoints}" 
+                                min="${comp.extraMin ?? ''}" max="${comp.extraMax ?? ''}" step="${comp.extraStep ?? 'any'}" placeholder="${comp.extraHint || ''}" title="${comp.extraHint || 'Extra / lifeline points'}"
                                 onchange="updateComp(${cIndex}, ${compIndex}, 'extraPoints', this.value === '' ? null : Number(this.value))" 
                                 class="input-minimal ${!isEdit && !isRouteInactive ? 'view-editable' : ''}" style="width:85px;" ${isRouteInactive ? 'disabled' : ''}>
+                            ${isEdit && comp.extraHint ? `<div style="font-size:0.65rem;color:var(--text-muted);white-space:normal;max-width:110px;line-height:1.15;">${GradeCalculatorModules.escape(comp.extraHint)}</div>` : ''}
                         </td>` : ''}
                         
                     ${cat.calcMode === 'weighted' ? `<td class="col-num">${isEdit ? `<input type="text" value="${comp.weight}" onchange="updateComp(${cIndex}, ${compIndex}, 'weight', this.value)">` : comp.weight}</td>` : ''}
@@ -850,12 +854,13 @@ window.openRoutesManager = () => {
 window.updateCat = (cIdx, field, val) => { appState.categories[cIdx][field] = val; render(); };
 window.updateAttendance = (idx, field, val) => { const row = appState.modules?.attendance?.records?.[idx]; if (row) { row[field] = val; render(); } };
 window.updateAttendanceSetting = (field, value) => { if(appState.modules?.attendance){appState.modules.attendance[field]=value;render();} };
+window.updateAttendanceManualScore = (value) => { const comp=window.GradeCalculatorModules?.componentById(appState,'attendance_score'); if(comp){comp.score=value===''?null:Number(value);render();} };
 window.addAttendance = () => { appState.modules ||= {}; appState.modules.attendance ||= { enabled: true, records: [] }; appState.modules.attendance.records.push({ date: new Date().toISOString().slice(0,10), absent: false, excused: false, count: 1 }); render(); };
 window.removeAttendance = (idx) => { appState.modules?.attendance?.records?.splice(idx, 1); render(); };
 window.updateFormula = (idx, field, value) => { if(appState.formulas?.[idx]) {appState.formulas[idx][field]=value;render();} };
 window.removeFormula = (idx) => { appState.formulas?.splice(idx,1);render(); };
 window.removeCat = (cIdx) => { appState.categories.splice(cIdx, 1); render(); };
-window.updateComp = (cIdx, compIdx, field, val) => { appState.categories[cIdx].components[compIdx][field] = val; render(); };
+window.updateComp = (cIdx, compIdx, field, val) => { const comp=appState.categories[cIdx].components[compIdx]; if(field==='extraPoints'&&val!==null&&comp.extraMax!==undefined) val=Math.min(Number(comp.extraMax),Math.max(Number(comp.extraMin||0),Number(val))); comp[field]=val; render(); };
 window.removeComp = (cIdx, compIdx) => { appState.categories[cIdx].components.splice(compIdx, 1); render(); };
 window.addComp = (cIdx) => {
     appState.categories[cIdx].components.push({ id: generateId(), name: "New Item", score: null, max: 100, weight: "1", extraPoints: null, capAtMax: true, isBonus: false });

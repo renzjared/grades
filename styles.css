@@ -623,9 +623,9 @@ body.resizing-note-panes { cursor: col-resize; user-select: none; }
 .components-table th.col-item, .components-table td.col-item { width: 100%; min-width: 150px; }
 .components-table th.col-num, .components-table td.col-num { width: 1%; white-space: nowrap; text-align: center; }
 .components-table td.col-num input { min-width: 85px; text-align: right; }
-.advanced-output-table-wrap { max-width: 100%; overflow-x: auto; }
-.advanced-output-table { min-width: 720px; table-layout: auto; font-size: 0.78rem; }
-.advanced-output-table th, .advanced-output-table td { min-width: 105px; white-space: nowrap; }
+.advanced-output-table { width: 100%; table-layout: fixed; font-size: 0.84rem; }
+.advanced-output-table th { width: 58%; white-space: normal; overflow-wrap: anywhere; }
+.advanced-output-table td { width: 42%; white-space: normal; overflow-wrap: anywhere; text-align: right; }
 .formula-editor-row { display: grid; grid-template-columns: minmax(90px, 0.7fr) minmax(150px, 1.5fr) auto; gap: 0.4rem; margin: 0.45rem 0; }
 .formula-editor-row input { min-width: 0; width: 100%; }
 .attendance-module { margin-bottom: 1.5rem; }
