@@ -756,6 +756,7 @@
                             <button id="add-category-btn" class="btn secondary edit-only hidden">+ Add Category</button>
                         </div>
                     </div>
+                    <div id="attendance-module-container"></div>
                     <div id="categories-container"></div>
                 </div>
                 <div class="sidebar">
@@ -763,9 +764,7 @@
                     
                     <div class="card" id="advanced-output-card">
                         <div class="card-header"><h3>Advanced Outputs</h3></div>
-                        <div id="advanced-output-container">
-                            <span class="text-muted" style="font-size: 0.85rem;">No advanced script variables detected.</span>
-                        </div>
+                        <div id="advanced-output-container"><span class="text-muted" style="font-size: 0.85rem;">No advanced outputs configured.</span></div>
                     </div>
 
                     <div class="card chart-card hidden" id="class-stats-card"><div class="card-header"><h3>Class Distribution</h3></div><div id="stats-locked-view" class="stats-locked"><p style="font-size: 0.9rem; color: var(--text-muted); text-align: center;">🔒 Anonymously submit your grade to unlock the class distribution.</p></div><div id="stats-minimum-warning" class="hidden">Not enough submissions yet. Need <span id="stats-needed"></span> more.</div><div id="stats-content" class="hidden"><p style="font-size: 0.9rem; margin-bottom: 0.5rem; text-align: center;">Your Percentile: <strong id="user-percentile" style="color: var(--up-maroon);">--</strong></p><canvas id="gradeChart" width="100" height="70"></canvas></div><div class="submit-wrapper" id="submit-wrapper" style="margin-top: 1rem;"><button id="submit-grade-btn" class="btn secondary" style="width: 100%; border-color: var(--up-green); color: var(--up-green);">Submit My Grade</button></div></div>
@@ -782,9 +781,14 @@
                             <button id="export-calc-btn" class="btn secondary" style="flex:1;">Export .rzgrade</button>
                         </div>
 
-                        <div class="setting-row edit-only hidden" style="flex-direction: column; align-items: flex-start; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border);">
-                            <label style="margin-bottom: 0.5rem; width:100%;">Advanced Custom Script (JS)</label>
+                        <details class="edit-only hidden" style="margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border);">
+                            <summary style="cursor:pointer; color:var(--text-muted);">Legacy advanced script (optional)</summary>
                             <textarea id="advanced-script-input" class="input-minimal" style="width: 100%; min-height: 100px; font-family: monospace; font-size: 0.8rem; resize: vertical;" placeholder="function(appState, calcInsights, activeRouteId) { ... }"></textarea>
+                        </details>
+                        <div class="edit-only hidden" style="margin-top:1rem; padding-top:1rem; border-top:1px solid var(--border);">
+                            <div class="card-header"><h3>Formula Outputs</h3><button id="add-formula-btn" class="btn text-btn" type="button">+ Add formula</button></div>
+                            <p class="help-text">Use PFG, ATTENDANCE, LE1, LE2, LE3, CASE_STUDY, CLASS_NOTES, POTW_AVG, FINAL_EXAM, or LIFELINE. Operators: + − × ÷ and parentheses. Functions: min(), max(), avg().</p>
+                            <div id="custom-formulas-container"></div>
                         </div>
                     </div>
                     
@@ -801,6 +805,7 @@
     <script src="js/app.js" defer></script>
     <script src="js/auth.js" defer></script>
     <script src="js/sharing.js" defer></script>
+    <script src="js/calculator-modules.js" defer></script>
     <script src="js/calculator.js" defer></script>
     <script src="js/assignments.js" defer></script>
     <script src="js/calendar.js" defer></script>

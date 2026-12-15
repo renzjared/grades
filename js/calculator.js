@@ -31,6 +31,9 @@ const defaultState = {
     targetGradePercent: null,
     gradingSystemType: "1.0-5.0",
     advancedScript: "", 
+    modules: {},
+    advancedOutputs: [],
+    formulas: [],
     routes: [], // Array of {id, name, activeCategories: []}
     activeRouteId: null,
     heartScale: JSON.parse(JSON.stringify(scalePresets['1.0-5.0'].heartScale)),
@@ -76,6 +79,9 @@ function getCleanTemplateState(state) {
         enableHeartPoints: state.enableHeartPoints,
         gradingSystemType: state.gradingSystemType,
         advancedScript: state.advancedScript,
+        modules: JSON.parse(JSON.stringify(state.modules || {})),
+        advancedOutputs: JSON.parse(JSON.stringify(state.advancedOutputs || [])),
+        formulas: JSON.parse(JSON.stringify(state.formulas || [])),
         routes: JSON.parse(JSON.stringify(state.routes || [])),
         activeRouteId: state.activeRouteId,
         gradeScale: JSON.parse(JSON.stringify(state.gradeScale || [])),
@@ -83,6 +89,7 @@ function getCleanTemplateState(state) {
         categories: JSON.parse(JSON.stringify(state.categories || []))
     };
     clean.categories.forEach(cat => { cat.components.forEach(comp => { delete comp.score; delete comp.extraPoints; }); });
+    if (clean.modules.attendance) clean.modules.attendance.records = [];
     return clean;
 }
 
@@ -142,12 +149,22 @@ function scoreToGrade(percentage) {
 
 function calculateGrades() {
     calcInsights = { categories: [], totalRaw: 0, totalExtra: 0, warnings: [], advancedExtras: [], notices: [], activeHeartIndex: -1, activeGradeIndex: -1, finalPercentage: 0, minRaw: 0, maxRaw: 0, targetNeeded: null };
+
+    const attendanceModule = appState.modules?.attendance;
+    if (attendanceModule?.enabled !== false && attendanceModule && window.GradeCalculatorModules) {
+        const attendanceResult = GradeCalculatorModules.attendanceScore(attendanceModule);
+        appState.categories.forEach(cat => cat.components.forEach(comp => {
+            if (comp.sourceModule === 'attendance') comp.score = attendanceResult.score;
+        }));
+    }
     
     let totalCatWeightValue = 0;
     
     const activeCatIds = (appState.routes && appState.routes.length > 0 && appState.activeRouteId) 
         ? (appState.routes.find(r => r.id === appState.activeRouteId)?.activeCategories || [])
         : appState.categories.map(c => c.id);
+    const cs138Mode = appState.modules?.courseCalculator === 'cs138';
+    const cs138TookFinal = cs138Mode && !!activeCatIds.includes('cs138_fe');
 
     appState.categories.forEach(cat => {
         if (activeCatIds.includes(cat.id)) totalCatWeightValue += parseWeight(cat.weight);
@@ -162,20 +179,22 @@ function calculateGrades() {
         
         let catInsight = { id: cat.id, name: cat.name, components: [], effectiveWeight: 0, rPercent: 0, ePercent: 0, finalContribution: 0 };
         let parsedCatW = parseWeight(cat.weight);
-        catInsight.effectiveWeight = totalCatWeightValue > 0 ? (parsedCatW / totalCatWeightValue) * 100 : 0;
+        catInsight.effectiveWeight = cs138Mode
+            ? (cat.id === 'cs138_lifeline' ? 0 : cat.id === 'cs138_fe' ? 25 : parsedCatW * (cs138TookFinal ? 0.75 : 1))
+            : totalCatWeightValue > 0 ? (parsedCatW / totalCatWeightValue) * 100 : 0;
 
         let sumScore = 0, sumMax = 0, sumExtra = 0, missingMax = 0;
         let totalCompWeightValue = 0;
         let catMissingR_percent = 0;
         
         let droppedIndices = [];
-        let numDroppable = cat.components.filter(c => !c.isBonus).length;
+        let numDroppable = cat.components.filter(c => !c.isBonus && !c.isExcluded).length;
         let numToDrop = Math.min(cat.dropLowestX || 0, Math.max(0, numDroppable - 1));
         
         if (numToDrop > 0) {
             let droppable = [];
             cat.components.forEach((comp, idx) => {
-                if (!comp.isBonus) {
+                if (!comp.isBonus && !comp.isExcluded) {
                     let isBlank = (comp.score == null || comp.score === "");
                     let actualScore = isBlank ? 0 : Number(comp.score);
                     let actualExtra = appState.enableHeartPoints ? (comp.extraPoints || 0) : 0;
@@ -194,7 +213,7 @@ function calculateGrades() {
         let rankedMapping = [];
         if (cat.calcMode === 'ranked') {
             let validComps = cat.components.map((c, i) => ({ ...c, originalIndex: i }))
-                .filter((c, i) => !c.isBonus && !droppedIndices.includes(i));
+                .filter((c, i) => !c.isBonus && !c.isExcluded && !droppedIndices.includes(i));
             
             validComps.sort((a, b) => {
                 let aBlank = (a.score == null || a.score === "");
@@ -214,7 +233,7 @@ function calculateGrades() {
             });
         } else {
             cat.components.forEach((comp, idx) => {
-                if (!comp.isBonus && !droppedIndices.includes(idx)) {
+                if (!comp.isBonus && !comp.isExcluded && !droppedIndices.includes(idx)) {
                     if (cat.calcMode === 'weighted') totalCompWeightValue += parseWeight(comp.weight);
                     else sumMax += comp.max;
                 }
@@ -224,6 +243,10 @@ function calculateGrades() {
         let catR = 0, catE = 0;
 
         cat.components.forEach((comp, compIdx) => {
+            if (comp.isExcluded) {
+                catInsight.components.push({ effectiveWeight: 0, scorePercent: 0, weightedContribution: 0, isBonus: !!comp.isBonus, isDropped: false, isExcluded: true });
+                return;
+            }
             let isDropped = droppedIndices.includes(compIdx);
             let compInsight = { effectiveWeight: 0, scorePercent: 0, weightedContribution: 0, isBonus: !!comp.isBonus, isDropped: isDropped };
             
@@ -478,6 +501,23 @@ function calculateGrades() {
             calcInsights.activeGradeIndex = appState.gradeScale.findIndex(g => formatGradeVal(g.grade) === finalGradeString);
         }
     }
+
+    const cs138Result = window.GradeCalculatorModules?.cs138(appState, calcInsights) || null;
+    if (cs138Result) {
+        calcInsights.courseMetrics = cs138Result;
+        calcInsights.totalRaw = cs138Result.preFinal ? cs138Result.pfg : cs138Result.hasFinalExamScore ? 0.75 * cs138Result.pfg + 0.25 * (Number(window.GradeCalculatorModules.componentById(appState, 'final_exam')?.score || 0) / 100) * 100 : cs138Result.pfg;
+        calcInsights.totalExtra = cs138Result.lifeline;
+        if (cs138Result.preFinal && !cs138Result.exemptionQualified) finalGradeString = 'NOT EXEMPT';
+        else if (!cs138Result.preFinal && cs138Result.finalExamExcused) finalGradeString = 'INC';
+        else if (!cs138Result.preFinal && !cs138Result.hasFinalExamScore) finalGradeString = 'ENTER FE';
+        else {
+            finalPercentage = cs138Result.finalGrade;
+            finalGradeString = scoreToGrade(finalPercentage);
+        }
+        calcInsights.finalPercentage = finalPercentage;
+        const activeGrade = appState.gradeScale?.findIndex(item => formatGradeVal(item.grade) === formatGradeVal(finalGradeString));
+        calcInsights.activeGradeIndex = activeGrade >= 0 ? activeGrade : -1;
+    }
     
     calcInsights.finalPercentage = finalPercentage;
 
@@ -500,7 +540,11 @@ function calculateGrades() {
     
     const advContainer = document.getElementById('advanced-output-container');
     if (advContainer) {
-        if (calcInsights.advancedExtras && calcInsights.advancedExtras.length > 0) {
+        if (appState.advancedOutputs?.length && window.GradeCalculatorModules) {
+            const formulaFields=(appState.formulas||[]).map(item=>({label:item.name,formula:item.expression}));
+            const fields=[...appState.advancedOutputs,...formulaFields];
+            advContainer.innerHTML = `<div class="advanced-output-table-wrap"><table class="components-table advanced-output-table"><thead><tr>${fields.map(field => `<th>${GradeCalculatorModules.escape(field.label)}</th>`).join('')}</tr></thead><tbody><tr>${fields.map(field => { let val; if(field.formula){try{val=GradeCalculatorModules.evaluateFormula(field.formula,GradeCalculatorModules.formulaVariables(appState,calcInsights.courseMetrics));}catch(e){val='Formula error';}} else val=GradeCalculatorModules.outputValue(field, appState, calcInsights); const precision=field.module==='cs138'&&field.metric==='finalGrade'?2:4; return `<td>${typeof val === 'number' ? val.toFixed(precision) : GradeCalculatorModules.escape(val)}</td>`; }).join('')}</tr></tbody></table></div>`;
+        } else if (calcInsights.advancedExtras && calcInsights.advancedExtras.length > 0) {
             advContainer.innerHTML = calcInsights.advancedExtras.map(e => `
                 <div style="display:flex; justify-content:space-between; margin-bottom: 0.5rem; font-size: 0.85rem;">
                     <span style="color: var(--text-muted);">${e.label}</span>
@@ -554,6 +598,8 @@ function render() {
 
     const scriptInput = document.getElementById('advanced-script-input');
     if (scriptInput && document.activeElement !== scriptInput) scriptInput.value = appState.advancedScript || '';
+    const formulasContainer = document.getElementById('custom-formulas-container');
+    if (formulasContainer && window.GradeCalculatorModules) formulasContainer.innerHTML = (appState.formulas || []).map((formula,index)=>`<div class="formula-editor-row"><input aria-label="Formula output name" type="text" value="${GradeCalculatorModules.escape(formula.name)}" placeholder="Output name" onchange="updateFormula(${index}, 'name', this.value)"><input aria-label="Formula expression" type="text" value="${GradeCalculatorModules.escape(formula.expression)}" placeholder="e.g. PFG * 0.75 + FINAL_EXAM * 0.25" onchange="updateFormula(${index}, 'expression', this.value)"><button class="btn danger" onclick="removeFormula(${index})" aria-label="Remove formula">×</button></div>`).join('');
 
     const noticesContainer = document.getElementById('calc-notices-container');
     if (calcInsights.notices && calcInsights.notices.length > 0) {
@@ -626,6 +672,9 @@ function render() {
 
     const container = document.getElementById('categories-container');
     container.innerHTML = '';
+
+    const attendanceHost = document.getElementById('attendance-module-container');
+    if (attendanceHost && window.GradeCalculatorModules) attendanceHost.innerHTML = GradeCalculatorModules.renderAttendance(appState, isEdit);
 
     const activeCatIds = (appState.routes && appState.routes.length > 0 && appState.activeRouteId) 
         ? (appState.routes.find(r => r.id === appState.activeRouteId)?.activeCategories || [])
@@ -720,8 +769,8 @@ function render() {
                            : `${cInsight.effectiveWeight.toFixed(2)}%`;
 
             componentsHtml += `
-                <tr style="${cInsight.isDropped ? 'opacity: 0.5;' : ''}">
-                    <td class="col-item">${isEdit ? `<input type="text" value="${comp.name}" onchange="updateComp(${cIndex}, ${compIndex}, 'name', this.value)">` : comp.name}</td>
+                <tr style="${cInsight.isDropped || comp.isExcluded ? 'opacity: 0.5;' : ''}">
+                    <td class="col-item">${isEdit ? `<input type="text" value="${comp.name}" onchange="updateComp(${cIndex}, ${compIndex}, 'name', this.value)">` : comp.name}${isEdit && (['le1','le2','le3','final_exam'].includes(comp.id)) ? `<select aria-label="${comp.name} attendance status" title="Exam attendance status" onchange="updateComp(${cIndex}, ${compIndex}, 'attendanceStatus', this.value)" style="display:block; margin-top:0.3rem; font-size:0.75rem;"><option value="attended" ${!comp.attendanceStatus || comp.attendanceStatus==='attended'?'selected':''}>Attended / taken</option><option value="absent-medical" ${comp.attendanceStatus==='absent-medical'?'selected':''}>Absent — medical excuse</option><option value="absent-excused" ${comp.attendanceStatus==='absent-excused'?'selected':''}>Absent — other approved excuse</option><option value="absent-unexcused" ${comp.attendanceStatus==='absent-unexcused'?'selected':''}>Absent — unexcused</option></select>` : ''}</td>
                     
                     <td class="col-num">
                         <input type="number" 
@@ -744,6 +793,10 @@ function render() {
                                 <div class="cap-control-item">
                                     <input type="checkbox" id="bonus-${cIndex}-${compIndex}" ${comp.isBonus ? 'checked' : ''} onchange="updateComp(${cIndex}, ${compIndex}, 'isBonus', this.checked)">
                                     <label for="bonus-${cIndex}-${compIndex}" style="color: var(--up-green); font-weight:600;">Bonus</label>
+                                </div>
+                                <div class="cap-control-item">
+                                    <input type="checkbox" id="excluded-${cIndex}-${compIndex}" ${comp.isExcluded ? 'checked' : ''} onchange="updateComp(${cIndex}, ${compIndex}, 'isExcluded', this.checked)">
+                                    <label for="excluded-${cIndex}-${compIndex}">Excused / exclude</label>
                                 </div>
                             </div>
                         ` : comp.max}
@@ -795,6 +848,12 @@ window.openRoutesManager = () => {
 };
 
 window.updateCat = (cIdx, field, val) => { appState.categories[cIdx][field] = val; render(); };
+window.updateAttendance = (idx, field, val) => { const row = appState.modules?.attendance?.records?.[idx]; if (row) { row[field] = val; render(); } };
+window.updateAttendanceSetting = (field, value) => { if(appState.modules?.attendance){appState.modules.attendance[field]=value;render();} };
+window.addAttendance = () => { appState.modules ||= {}; appState.modules.attendance ||= { enabled: true, records: [] }; appState.modules.attendance.records.push({ date: new Date().toISOString().slice(0,10), absent: false, excused: false, count: 1 }); render(); };
+window.removeAttendance = (idx) => { appState.modules?.attendance?.records?.splice(idx, 1); render(); };
+window.updateFormula = (idx, field, value) => { if(appState.formulas?.[idx]) {appState.formulas[idx][field]=value;render();} };
+window.removeFormula = (idx) => { appState.formulas?.splice(idx,1);render(); };
 window.removeCat = (cIdx) => { appState.categories.splice(cIdx, 1); render(); };
 window.updateComp = (cIdx, compIdx, field, val) => { appState.categories[cIdx].components[compIdx][field] = val; render(); };
 window.removeComp = (cIdx, compIdx) => { appState.categories[cIdx].components.splice(compIdx, 1); render(); };
@@ -985,12 +1044,15 @@ async function loadCalculatorFromSupabase() {
                         if (cachedComp) {
                             comp.score = cachedComp.score;
                             comp.extraPoints = cachedComp.extraPoints;
+                            comp.attendanceStatus = cachedComp.attendanceStatus;
+                            comp.isExcluded = cachedComp.isExcluded;
                         }
                     });
                 }
             });
             appState.ignoreBlanks = parsedState.ignoreBlanks || false;
             appState.targetGradePercent = parsedState.targetGradePercent || null;
+            if (parsedState.modules?.attendance?.records) appState.modules.attendance.records = parsedState.modules.attendance.records;
         } catch(e) {}
     }
 
@@ -1013,7 +1075,8 @@ function importCalculator(event) {
     reader.onload = (e) => {
         try {
             const importedState = JSON.parse(e.target.result);
-            appState = { ...defaultState, ...importedState };
+            if (!importedState || typeof importedState !== 'object' || !Array.isArray(importedState.categories)) throw new Error('Missing categories');
+            appState = { ...defaultState, ...importedState, modules: importedState.modules || {}, advancedOutputs: importedState.advancedOutputs || [], formulas: importedState.formulas || [] };
             currentCalculatorId = null;
             originalTemplateState = null;
             window.history.replaceState(null, null, window.location.pathname);
@@ -1106,6 +1169,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('subject-name')?.addEventListener('change', (e) => { appState.subject = e.target.value; render(); });
     document.getElementById('calc-description')?.addEventListener('change', (e) => { appState.description = e.target.value; render(); });
     document.getElementById('advanced-script-input')?.addEventListener('change', (e) => { appState.advancedScript = e.target.value; render(); });
+    document.getElementById('add-formula-btn')?.addEventListener('click', () => { appState.formulas ||= []; appState.formulas.push({name:'New output',expression:'PFG'}); render(); });
 
     document.getElementById('mode-btn')?.addEventListener('click', () => { appState.isEditMode = !appState.isEditMode; render(); });
     document.getElementById('breakdown-btn')?.addEventListener('click', () => { appState.showBreakdown = !appState.showBreakdown; render(); });

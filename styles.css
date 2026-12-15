@@ -623,6 +623,16 @@ body.resizing-note-panes { cursor: col-resize; user-select: none; }
 .components-table th.col-item, .components-table td.col-item { width: 100%; min-width: 150px; }
 .components-table th.col-num, .components-table td.col-num { width: 1%; white-space: nowrap; text-align: center; }
 .components-table td.col-num input { min-width: 85px; text-align: right; }
+.advanced-output-table-wrap { max-width: 100%; overflow-x: auto; }
+.advanced-output-table { min-width: 720px; table-layout: auto; font-size: 0.78rem; }
+.advanced-output-table th, .advanced-output-table td { min-width: 105px; white-space: nowrap; }
+.formula-editor-row { display: grid; grid-template-columns: minmax(90px, 0.7fr) minmax(150px, 1.5fr) auto; gap: 0.4rem; margin: 0.45rem 0; }
+.formula-editor-row input { min-width: 0; width: 100%; }
+.attendance-module { margin-bottom: 1.5rem; }
+.attendance-settings { display: flex; flex-wrap: wrap; gap: 0.6rem 1rem; margin: 0.5rem 0 0.8rem; font-size: 0.8rem; }
+.attendance-settings label { display: inline-flex; align-items: center; gap: 0.35rem; }
+.attendance-settings input[type="number"] { width: 62px; }
+@media (max-width: 600px) { .formula-editor-row { grid-template-columns: 1fr auto; } .formula-editor-row input:nth-child(2) { grid-column: 1 / -1; grid-row: 2; } }
 
 .components-table tr.row-overdue td { background-color: rgba(229, 62, 62, 0.1); }
 .components-table tr.row-urgent-24 td { background-color: rgba(237, 137, 54, 0.15); }
